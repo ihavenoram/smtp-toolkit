@@ -1,4 +1,4 @@
-﻿# SMTP Toolkit 1.0.1 - https://ihavenoram.com - https://github.com/ihavenoram/smtp-toolkit
+﻿# SMTP Toolkit 1.0.2 - https://ihavenoram.com - https://github.com/ihavenoram/smtp-toolkit
 # MIT licence, (c) 2026 ihavenoram.com. If you publish something built on this, please credit ihavenoram.com.
 <#
     SMTP Toolkit - on-site mail sending diagnostics (WinForms)
@@ -312,7 +312,7 @@ function Get-StPresets {
         [pscustomobject]@{ name = 'SMTP2GO - Global (nearest)'; server = 'mail.smtp2go.com'; explicit = @(2525,587,8025,80,25); implicit = @(465,8465,443); preferred = 2525; kind = 'generic'; expectInternalCa = $false; serverHint = '' }
         [pscustomobject]@{ name = 'SMTP2GO - Europe'; server = 'mail-eu.smtp2go.com'; explicit = @(2525,587,8025,80,25); implicit = @(465,8465,443); preferred = 2525; kind = 'generic'; expectInternalCa = $false; serverHint = '' }
         [pscustomobject]@{ name = 'SMTP2GO - United States'; server = 'mail-us.smtp2go.com'; explicit = @(2525,587,8025,80,25); implicit = @(465,8465,443); preferred = 2525; kind = 'generic'; expectInternalCa = $false; serverHint = '' }
-        [pscustomobject]@{ name = 'Exchange Server (on-premises)'; server = ''; explicit = @(587,25); implicit = @(); preferred = 587; kind = 'exchange-onprem'; expectInternalCa = $true; serverHint = 'Enter the Exchange server name, e.g. mail.contoso.local' }
+        [pscustomobject]@{ name = 'Exchange Server (on-premises)'; server = ''; explicit = @(587,25); implicit = @(); preferred = 587; kind = 'exchange-onprem'; expectInternalCa = $true; serverHint = 'Enter the Exchange server name, e.g. mail.fabrikam.local' }
         [pscustomobject]@{ name = 'Microsoft 365 - SMTP AUTH (587)'; server = 'smtp.office365.com'; explicit = @(587); implicit = @(); preferred = 587; kind = 'exo-smtpauth'; expectInternalCa = $false; serverHint = '' }
         [pscustomobject]@{ name = 'Microsoft 365 - inbound connector (25)'; server = ''; explicit = @(25); implicit = @(); preferred = 25; kind = 'exo-connector'; expectInternalCa = $false; serverHint = 'Leave blank to use the From domain''s MX (*.mail.protection.outlook.com)' }
         [pscustomobject]@{ name = 'Google Workspace'; server = 'smtp.gmail.com'; explicit = @(587); implicit = @(465); preferred = 587; kind = 'generic'; expectInternalCa = $false; serverHint = '' }
@@ -4073,6 +4073,24 @@ $WorkerScript = {
 # ---------------------------------------------------------------------------
 #  Form
 # ---------------------------------------------------------------------------
+function Test-StIsBackstage {
+    # ScreenConnect Backstage runs the tool as SYSTEM on its own interactive desktop.
+    # IHNR_BACKSTAGE=1 forces it on, for test renders only.
+    if ($env:IHNR_BACKSTAGE -eq '1') { return $true }
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        return ($id.User.Value -eq 'S-1-5-18' -and [Environment]::UserInteractive)
+    } catch { return $false }
+}
+$script:IsBackstage = Test-StIsBackstage
+
+function Set-StFitWidth {
+    # Keeps a fixed-position label as wide as its panel, so long text wraps inside a
+    # small (1024-wide Backstage) window instead of running off the right edge.
+    param($Label, $Panel)
+    $Panel.Add_Resize({ $Label.Width = [Math]::Max(200, $Panel.ClientSize.Width - $Label.Left - 12) }.GetNewClosure())
+}
+
 $script:tips = New-Object System.Windows.Forms.ToolTip
 $script:tips.AutoPopDelay = 20000
 $script:tips.InitialDelay = 400
@@ -4081,7 +4099,7 @@ $script:tips.ReshowDelay  = 200
 $script:form = New-Object System.Windows.Forms.Form
 $script:form.Text = ('SMTP Toolkit  v{0}   -   mail sending diagnostics' -f (Get-StVersion))
 $script:form.Size = New-Object System.Drawing.Size(1240, 900)
-$script:form.MinimumSize = New-Object System.Drawing.Size(1040, 740)
+$script:form.MinimumSize = New-Object System.Drawing.Size(1000, 700)
 $script:form.StartPosition = 'CenterScreen'
 $script:form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 
@@ -4091,6 +4109,19 @@ $root.Dock = 'Fill'; $root.ColumnCount = 1; $root.RowCount = 3
 [void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
 [void]$root.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 150)))
 $script:form.Controls.Add($root)
+
+# Backstage's taskbar files this window under the PowerShell button (the GUI is hosted
+# by powershell.exe), so say how to still get a PowerShell window. Backstage only.
+# Added after $root so it docks first and takes the bottom edge.
+$script:psHintStrip = New-Object System.Windows.Forms.StatusStrip
+$psHintSpring = New-Object System.Windows.Forms.ToolStripStatusLabel
+$psHintSpring.Spring = $true
+$psHintLabel = New-Object System.Windows.Forms.ToolStripStatusLabel
+$psHintLabel.Text = 'For PowerShell: right-click the taskbar icon and choose "Launch Another Instance"'
+[void]$script:psHintStrip.Items.Add($psHintSpring)
+[void]$script:psHintStrip.Items.Add($psHintLabel)
+$script:psHintStrip.Visible = [bool]$script:IsBackstage
+$script:form.Controls.Add($script:psHintStrip)
 
 # ---- connection panel -----------------------------------------------------
 $conn = New-Object System.Windows.Forms.GroupBox
@@ -4105,8 +4136,9 @@ $cp.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontSty
 $conn.Controls.Add($cp)
 
 $colA = 12;  $colAv = 92
+# The third column ends at x=1000 so the panel fits a 1024-wide Backstage desktop.
 $colB = 360; $colBv = 430
-$colC = 700; $colCv = 790
+$colC = 676; $colCv = 752
 $rowH = 27
 $y = 8
 
@@ -4136,17 +4168,17 @@ $lblPort.Location = New-Object System.Drawing.Point($colC, ($y + 4))
 $cp.Controls.Add($lblPort)
 $script:cboPort = New-Object System.Windows.Forms.ComboBox
 $script:cboPort.Location = New-Object System.Drawing.Point($colCv, $y)
-$script:cboPort.Width = 90
+$script:cboPort.Width = 70
 $script:cboPort.DropDownStyle = 'DropDown'
 $cp.Controls.Add($script:cboPort)
 $script:tips.SetToolTip($script:cboPort, 'The port the application is configured to use. Type any port if it is not in the list.')
 
 $lblSec = New-StLabel -Text 'Security'
-$lblSec.Location = New-Object System.Drawing.Point(($colC + 190), ($y + 4))
+$lblSec.Location = New-Object System.Drawing.Point(($colCv + 78), ($y + 4))
 $cp.Controls.Add($lblSec)
 $script:cboSecurity = New-Object System.Windows.Forms.ComboBox
-$script:cboSecurity.Location = New-Object System.Drawing.Point(($colC + 250), $y)
-$script:cboSecurity.Width = 130
+$script:cboSecurity.Location = New-Object System.Drawing.Point(($colCv + 134), $y)
+$script:cboSecurity.Width = 110
 $script:cboSecurity.DropDownStyle = 'DropDownList'
 foreach ($s in @('Auto (by port)','STARTTLS','Implicit SSL','None')) { [void]$script:cboSecurity.Items.Add($s) }
 $script:cboSecurity.SelectedIndex = 0
@@ -4207,7 +4239,7 @@ $cp.Controls.Add($script:chkShowPass)
 $script:chkNoCreds = New-Object System.Windows.Forms.CheckBox
 $script:chkNoCreds.Text = 'No credentials (IP authentication)'
 $script:chkNoCreds.AutoSize = $true
-$script:chkNoCreds.Location = New-Object System.Drawing.Point(($colCv - 30), ($y + 3))
+$script:chkNoCreds.Location = New-Object System.Drawing.Point(760, ($y + 3))
 $cp.Controls.Add($script:chkNoCreds)
 $script:tips.SetToolTip($script:chkNoCreds, 'Test the path a provider''s IP authentication takes. The Egress section then tells you which address to authorise.')
 
@@ -4246,7 +4278,7 @@ $script:tips.SetToolTip($script:numConfig, 'How long the scan of application .co
 $lblPorts = New-StLabel -Text 'Ports'
 $lblPorts.Location = New-Object System.Drawing.Point($colC, ($y + 4))
 $cp.Controls.Add($lblPorts)
-$script:txtPorts = New-StTextBox -W 260
+$script:txtPorts = New-StTextBox -W 248
 $script:txtPorts.Location = New-Object System.Drawing.Point($colCv, $y)
 $cp.Controls.Add($script:txtPorts)
 $script:tips.SetToolTip($script:txtPorts, 'The ports the sweep and the settings matrix cover. Comma separated.')
@@ -4291,7 +4323,7 @@ $cp.Controls.Add($script:lblStatus)
 
 $script:progress = New-Object System.Windows.Forms.ProgressBar
 $script:progress.Location = New-Object System.Drawing.Point(($colC + 90), $y)
-$script:progress.Width = 290
+$script:progress.Width = 230
 $script:progress.Height = 18
 $cp.Controls.Add($script:progress)
 
@@ -4310,8 +4342,10 @@ $script:tabs.TabPages.Add($tabVerdict)
 $vLayout = New-Object System.Windows.Forms.TableLayoutPanel
 $vLayout.Dock = 'Fill'; $vLayout.ColumnCount = 1; $vLayout.RowCount = 3
 [void]$vLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 96)))
-[void]$vLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
-[void]$vLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 236)))
+# Grid and recommendation share the height: a fixed 236px recommendation row left
+# the grid no room at all in a 768-high Backstage window.
+[void]$vLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 60)))
+[void]$vLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 40)))
 $tabVerdict.Controls.Add($vLayout)
 
 $script:panelHeadline = New-Object System.Windows.Forms.Panel
@@ -4329,6 +4363,7 @@ $script:lblHeadline.Size = New-Object System.Drawing.Size(1150, 44)
 $script:lblHeadline.Font = New-Object System.Drawing.Font('Segoe UI', 10)
 $script:lblHeadline.Text = 'Fill in the connection details above and press Run full sweep.'
 $script:panelHeadline.Controls.Add($script:lblHeadline)
+Set-StFitWidth -Label $script:lblHeadline -Panel $script:panelHeadline
 
 $script:gridVerdict = New-Object System.Windows.Forms.DataGridView
 $script:gridVerdict.Dock = 'Fill'
@@ -4401,6 +4436,7 @@ These are the fields a typical Windows practice-management or accounting applica
 Probe mode replays the same protocol exchange but stops before the message body, so a full sweep of every combination delivers nothing. Tick Live send only when you want real messages in the mailbox.
 '@
 $appTop.Controls.Add($lblAppIntro)
+Set-StFitWidth -Label $lblAppIntro -Panel $appTop
 
 $ay = 74
 $lblAppProfile = New-StLabel -Text 'Target application'
@@ -4473,6 +4509,7 @@ $lblAppNote.Size = New-Object System.Drawing.Size(1160, 34)
 $lblAppNote.ForeColor = [System.Drawing.Color]::FromArgb(120, 80, 0)
 $lblAppNote.Text = 'Reproduce app send and Send test message both deliver real mail when they succeed. Everything else stops before the message body.'
 $appTop.Controls.Add($lblAppNote)
+Set-StFitWidth -Label $lblAppNote -Panel $appTop
 
 $script:gridMatrix = New-StResultGrid
 $appLayout.Controls.Add($script:gridMatrix, 0, 1)
@@ -4501,29 +4538,31 @@ $lblRelIntro.Text = @'
 Tests sending with NO credentials to an outside recipient - the route a scanner or application takes through an Exchange Online inbound connector (port 25 to the tenant MX, authorised by this site's public IP) or an on-prem Exchange anonymous relay connector. The recipient must be external: internal recipients are accepted with or without a connector. The session is reset before DATA, so nothing is delivered.
 '@
 $relTop.Controls.Add($lblRelIntro)
+Set-StFitWidth -Label $lblRelIntro -Panel $relTop
 
 $lblExt = New-StLabel -Text 'External recipient'
 $lblExt.Location = New-Object System.Drawing.Point(12, 70)
 $relTop.Controls.Add($lblExt)
-$script:txtExternalTo = New-StTextBox -W 260
+$script:txtExternalTo = New-StTextBox -W 220
 $script:txtExternalTo.Location = New-Object System.Drawing.Point(150, 66)
 $relTop.Controls.Add($script:txtExternalTo)
 $script:tips.SetToolTip($script:txtExternalTo, 'An address outside the organisation, for example your own. Nothing is delivered.')
 
+# This row ends before x=1000 (Backstage desktops are ~1024 wide).
 $lblConnIp = New-StLabel -Text 'Connector IP(s)'
-$lblConnIp.Location = New-Object System.Drawing.Point(430, 70)
+$lblConnIp.Location = New-Object System.Drawing.Point(390, 70)
 $relTop.Controls.Add($lblConnIp)
-$script:txtConnectorIps = New-StTextBox -W 240
-$script:txtConnectorIps.Location = New-Object System.Drawing.Point(540, 66)
+$script:txtConnectorIps = New-StTextBox -W 200
+$script:txtConnectorIps.Location = New-Object System.Drawing.Point(500, 66)
 $relTop.Controls.Add($script:txtConnectorIps)
 $script:tips.SetToolTip($script:txtConnectorIps, 'Optional. The IP address(es) configured on the connector, comma separated. The test compares them with the address the server actually sees.')
 
 $script:btnRelay = New-StButton -Text 'Relay test' -W 120 -Tip 'Anonymous MAIL FROM / RCPT TO to the external recipient. Nothing is delivered.'
-$script:btnRelay.Location = New-Object System.Drawing.Point(800, 63)
+$script:btnRelay.Location = New-Object System.Drawing.Point(712, 63)
 $relTop.Controls.Add($script:btnRelay)
 
 $script:btnAutodiscover = New-StButton -Text 'Autodiscover check' -W 150 -Tip 'Does anything answer Autodiscover for the From address, and where is the mailbox? Unauthenticated - no password is sent.'
-$script:btnAutodiscover.Location = New-Object System.Drawing.Point(930, 63)
+$script:btnAutodiscover.Location = New-Object System.Drawing.Point(840, 63)
 $relTop.Controls.Add($script:btnAutodiscover)
 
 $lblRelNote = New-Object System.Windows.Forms.Label
@@ -4532,6 +4571,7 @@ $lblRelNote.Size = New-Object System.Drawing.Size(1160, 36)
 $lblRelNote.ForeColor = [System.Drawing.Color]::FromArgb(90, 90, 90)
 $lblRelNote.Text = 'For the Exchange Online connector, pick "Microsoft 365 - inbound connector (25)" and leave Server blank: the From domain''s MX is looked up through a public resolver. Run full sweep also runs this test whenever an external recipient is filled in.'
 $relTop.Controls.Add($lblRelNote)
+Set-StFitWidth -Label $lblRelNote -Panel $relTop
 
 $script:gridRelay = New-StResultGrid
 $relLayout.Controls.Add($script:gridRelay, 0, 1)
@@ -4690,7 +4730,7 @@ function Get-StUiOptions {
     if (-not $server -and $preset.kind -eq 'exo-connector') {
         # Resolved from the From domain's MX by the worker.
         if (-not (Test-StEmailAddress $script:txtFrom.Text.Trim())) {
-            [void][System.Windows.Forms.MessageBox]::Show('Enter the From address so its domain''s MX can be looked up, or type the tenant host name (for example contoso-com.mail.protection.outlook.com) into Server.', 'SMTP Toolkit', 'OK', 'Warning')
+            [void][System.Windows.Forms.MessageBox]::Show('Enter the From address so its domain''s MX can be looked up, or type the tenant host name (for example fabrikam-com.mail.protection.outlook.com) into Server.', 'SMTP Toolkit', 'OK', 'Warning')
             return $null
         }
     } elseif (-not $server) {
@@ -5178,6 +5218,8 @@ elseif ($script:Context.elevated) { $sysTag = '  [elevated]' }
 Write-StLog ('SMTP Toolkit {0} on {1}, running as {2}{3}, PowerShell {4}.' -f (Get-StVersion), $script:Context.computerName, $script:Context.runAs, $sysTag, $script:Context.psVersion)
 Write-StLog 'Fill in the server, addresses and any credentials, then press Run full sweep. Nothing is delivered unless you press one of the two send buttons.'
 
+# Backstage's desktop is the technician's whole view, so use all of it.
+if ($script:IsBackstage) { $script:form.WindowState = 'Maximized' }
 [void]$script:form.ShowDialog()
 $script:form.Dispose()
 
